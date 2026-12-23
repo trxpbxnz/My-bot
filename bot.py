@@ -1,4 +1,6 @@
-def download_track(url, directory):
+print("TOKEN:", bool(TOKEN), flush=True)
+print("WEBHOOK_URL:", WEBHOOK_URL, flush=True)
+print("PORT:", PORT, flush=True)def download_track(url, directory):
     options = {
         "format": "bestaudio/best",
         "outtmpl": os.path.join(
