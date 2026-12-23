@@ -1,6 +1,7 @@
 import os
 import asyncio
 import tempfile
+import shutil
 import yt_dlp
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -63,6 +64,7 @@ async def menu_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def send_song(update: Update, context: ContextTypes.DEFAULT_TYPE, query_text: str, status):
     tmp_dir = tempfile.mkdtemp()
     cookies_path = "/etc/secrets/cookies.txt"
+    writable_cookies = os.path.join(tmp_dir, "cookies.txt")
 
     ydl_opts = {
         "format": "bestaudio/best",
@@ -76,10 +78,13 @@ async def send_song(update: Update, context: ContextTypes.DEFAULT_TYPE, query_te
             "preferredquality": "192",
         }],
     }
-    if os.path.exists(cookies_path):
-        ydl_opts["cookiefile"] = cookies_path
 
     try:
+        # Копируем куки в доступное для записи место
+        if os.path.exists(cookies_path):
+            shutil.copyfile(cookies_path, writable_cookies)
+            ydl_opts["cookiefile"] = writable_cookies
+
         loop = asyncio.get_running_loop()
 
         def download():
