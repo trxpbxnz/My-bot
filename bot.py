@@ -1,7 +1,6 @@
 import os
 import asyncio
 import tempfile
-import random
 import yt_dlp
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
@@ -18,7 +17,7 @@ WAIT_RANDOM = 2
 
 def main_menu():
     keyboard = [
-        [InlineKeyboardButton("💽 Найти песню", callback_data="find_song")],
+        [InlineKeyboardButton("🎵 Найти песню", callback_data="find_song")],
         [InlineKeyboardButton("🎲 Случайный трек", callback_data="random_song")],
         [InlineKeyboardButton("❓ Помощь", callback_data="help")],
     ]
@@ -30,7 +29,7 @@ def back_menu():
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Привет! Я музыкальный бот 💽\nВыбери действие:",
+        "Привет! Я музыкальный бот 🎵\nВыбери действие:",
         reply_markup=main_menu()
     )
 
@@ -40,7 +39,7 @@ async def menu_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if query.data == "help":
         await query.edit_message_text(
-            "Нажми «💽 Найти песню» и напиши название с исполнителем.\n"
+            "Нажми «🎵 Найти песню» и напиши название с исполнителем.\n"
             "Пример: Кино Группа крови\n\n"
             "Кнопка «🎲 Случайный трек» — попросит жанр или слово и найдёт случайное.",
             reply_markup=back_menu()
@@ -63,6 +62,8 @@ async def menu_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def send_song(update: Update, context: ContextTypes.DEFAULT_TYPE, query_text: str, status):
     tmp_dir = tempfile.mkdtemp()
+    cookies_path = "/etc/secrets/cookies.txt"
+
     ydl_opts = {
         "format": "bestaudio/best",
         "outtmpl": os.path.join(tmp_dir, "%(title)s.%(ext)s"),
@@ -75,6 +76,8 @@ async def send_song(update: Update, context: ContextTypes.DEFAULT_TYPE, query_te
             "preferredquality": "192",
         }],
     }
+    if os.path.exists(cookies_path):
+        ydl_opts["cookiefile"] = cookies_path
 
     try:
         loop = asyncio.get_running_loop()
@@ -123,9 +126,7 @@ async def receive_song_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def receive_random_query(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query_text = update.message.text.strip()
     status = await update.message.reply_text(f"Ищу случайный трек по «{query_text}»...", reply_markup=back_menu())
-    # Для случайности можно добавить "random" в запрос
-    full_query = f"{query_text} random"
-    await send_song(update, context, full_query, status)
+    await send_song(update, context, f"{query_text} random", status)
     return ConversationHandler.END
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
