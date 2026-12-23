@@ -1,4 +1,3 @@
-
 import os
 import asyncio
 import tempfile
@@ -127,14 +126,6 @@ def download_track(url, directory):
     }
 
     with yt_dlp.YoutubeDL(options) as ydl:
-        info = ydl.extract_info(url, download=False)
-
-        # Не загружаем треки, если автор не разрешил скачивание
-        if info.get("downloadable") is not True:
-            raise PermissionError(
-                "Автор не разрешил скачивание этого трека."
-            )
-
         ydl.download([url])
 
 
@@ -208,7 +199,6 @@ async def track_button(
 
         title = track.get("title", "Без названия")
         artist = track.get("uploader", "Неизвестный артист")
-        thumbnail = track.get("thumbnail")
 
         if track.get("duration") and track["duration"] > 3600:
             await query.edit_message_text(
@@ -217,7 +207,7 @@ async def track_button(
             return
 
         status = await query.edit_message_text(
-            f"⏳ Проверяю доступность:\n{artist} — {title}"
+            f"⏳ Скачиваю:\n{artist} — {title}"
         )
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -231,9 +221,9 @@ async def track_button(
                     tmp_dir
                 )
 
-            except PermissionError as e:
+            except Exception as e:
                 await status.edit_text(
-                    f"⛔ {e}\n\n"
+                    f"⛔ Ошибка скачивания: {str(e)[:250]}\n\n"
                     "Попробуй другой трек.",
                     reply_markup=main_menu()
                 )
@@ -313,9 +303,6 @@ async def direct_link_handler(
                 await update.message.reply_audio(audio=audio)
 
         await status.delete()
-
-    except PermissionError as e:
-        await status.edit_text(f"⛔ {e}")
 
     except Exception as e:
         await status.edit_text(
