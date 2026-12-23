@@ -98,7 +98,7 @@ def search_soundcloud(query_text):
         "skip_download": True,
         "extract_flat": False,
         "noplaylist": True,
-        "socket_timeout": 20,
+        "socket_timeout": 60,
     }
 
     with yt_dlp.YoutubeDL(options) as ydl:
@@ -117,7 +117,7 @@ def download_track(url, directory):
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
-        "socket_timeout": 30,
+        "socket_timeout": 90,
         "postprocessors": [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": "mp3",
