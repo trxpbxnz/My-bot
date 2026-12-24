@@ -1,8 +1,10 @@
+
 import os
 import asyncio
 import tempfile
 import logging
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import yt_dlp
 
@@ -20,8 +22,6 @@ from telegram.ext import (
     filters,
 )
 
-# ================= НАСТРОЙКИ =================
-
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 PORT = int(os.getenv("PORT", "10000"))
 WEBHOOK_URL = os.getenv("WEBHOOK_URL")
@@ -32,22 +32,30 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
 # ================= ПОИСК =================
 
-def search_soundcloud(query):
+def search_tracks(query, source):
+    prefixes = {
+        "sc": "scsearch5:",
+        "yt": "ytsearch5:",
+    }
+
     options = {
         "quiet": True,
         "no_warnings": True,
-        "extract_flat": False,
+        "extract_flat": True,
         "socket_timeout": 60,
         "retries": 3,
-        "extractor_retries": 3,
     }
+
+    if source not in prefixes:
+        return []
 
     with yt_dlp.YoutubeDL(options) as ydl:
         result = ydl.extract_info(
-            f"scsearch5:{query}",
-            download=False
+            prefixes[source] + query,
+            download=False,
         )
 
     return result.get("entries", []) if result else []
@@ -65,9 +73,8 @@ def download_track(url, directory):
         "no_warnings": True,
         "noplaylist": True,
         "socket_timeout": 120,
-        "retries": 5,
-        "fragment_retries": 5,
-        "extractor_retries": 5,
+        "retries": 3,
+        "fragment_retries": 3,
         "postprocessors": [
             {
                 "key": "FFmpegExtractAudio",
@@ -80,88 +87,141 @@ def download_track(url, directory):
     with yt_dlp.YoutubeDL(options) as ydl:
         info = ydl.extract_info(url, download=False)
 
-        # Проверка downloadable удалена — скачиваем любой доступный трек
+        # SoundCloud: проверяем разрешение автора.
+        if "soundcloud.com" in url:
+            if info.get("downloadable") is not True:
+                raise PermissionError(
+                    "Автор запретил скачивание."
+                )
 
         ydl.download([url])
 
     files = list(Path(directory).glob("track.mp3"))
 
     if not files:
-        raise FileNotFoundError("MP3-файл не был создан.")
+        raise FileNotFoundError("MP3 не создан.")
 
     return str(files[0]), info
 
 
-# ================= КОМАНДА START =================
+# ================= ПОИСК VK =================
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🎧 Привет! Я бот для поиска музыки на SoundCloud.\n\n"
-        "Отправь название трека или имя исполнителя — "
-        "я найду доступные для скачивания композиции."
+def vk_search_url(query):
+    return (
+        "https://vk.com/audio?act=search&q="
+        + quote_plus(query)
     )
 
 
-# ================= ПОИСК И ОТПРАВКА СПИСКА =================
+# ================= START =================
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "🎧 Музыкальный бот\n\n"
+        "Отправь название песни или исполнителя.\n\n"
+        "Источники:\n"
+        "1. SoundCloud\n"
+        "2. YouTube\n"
+        "3. VK"
+    )
+
+
+# ================= ПОИСК =================
 
 async def handle_search(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.message.text.strip()
+    text = update.message.text.strip()
 
-    if not query:
+    if not text:
         return
 
-    status = await update.message.reply_text("🔎 Ищу на SoundCloud...")
+    status = await update.message.reply_text(
+        "🔎 Ищу на SoundCloud..."
+    )
 
-    try:
-        tracks = await asyncio.to_thread(search_soundcloud, query)
+    results = []
 
-        if not tracks:
-            await status.edit_text("Ничего не найдено. Попробуй другой запрос.")
-            return
-
-        context.user_data["tracks"] = {}
-
-        keyboard = []
-
-        for index, track in enumerate(tracks[:5]):
-            title = track.get("title") or "Без названия"
-            artist = track.get("uploader") or "Неизвестный исполнитель"
-            url = track.get("webpage_url")
-
-            if not url:
-                continue
-
-            context.user_data["tracks"][str(index)] = {
-                "url": url,
-                "title": title,
-                "artist": artist,
-            }
-
-            button_text = f"{index + 1}. {title} — {artist}"
-            keyboard.append([
-                InlineKeyboardButton(
-                    button_text[:60],
-                    callback_data=f"track:{index}"
+    for source, label in [
+        ("sc", "SoundCloud"),
+        ("yt", "YouTube"),
+    ]:
+        try:
+            if source == "yt":
+                await status.edit_text(
+                    "🔎 Дополнительно ищу на YouTube..."
                 )
-            ])
 
-        if not keyboard:
-            await status.edit_text("Не удалось получить ссылки на найденные треки.")
-            return
+            tracks = await asyncio.to_thread(
+                search_tracks,
+                text,
+                source,
+            )
 
-        await status.edit_text(
-            "🎵 Выбери трек:",
-            reply_markup=InlineKeyboardMarkup(keyboard)
+            for track in tracks[:5]:
+                url = track.get("url")
+                if not url:
+                    video_id = track.get("id")
+                    if source == "yt" and video_id:
+                        url = (
+                            "https://www.youtube.com/watch?v="
+                            + video_id
+                        )
+
+                if not url:
+                    continue
+
+                results.append({
+                    "title": track.get("title") or "Без названия",
+                    "url": url,
+                    "source": source,
+                    "artist": track.get("uploader") or label,
+                })
+
+        except Exception:
+            logger.exception("Ошибка поиска %s", label)
+
+    context.user_data["tracks"] = {}
+
+    keyboard = []
+
+    for index, track in enumerate(results[:10]):
+        context.user_data["tracks"][str(index)] = track
+
+        source_name = (
+            "SC" if track["source"] == "sc" else "YT"
         )
 
-    except Exception:
-        logger.exception("Ошибка поиска")
-        await status.edit_text(
-            "❌ Ошибка при поиске. Попробуй ещё раз позже."
+        keyboard.append([
+            InlineKeyboardButton(
+                f"{source_name} | {track['title']}"[:60],
+                callback_data=f"track:{index}",
+            )
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton(
+            "🔍 Искать во VK",
+            url=vk_search_url(text),
         )
+    ])
+
+    if not results:
+        await status.edit_text(
+            "Не нашёл результатов на SoundCloud и YouTube.\n"
+            "Попробуй поиск во VK:",
+            reply_markup=InlineKeyboardMarkup(keyboard),
+        )
+        return
+
+    await status.edit_text(
+        "🎵 Выбери найденный трек:\n\n"
+        "SC — SoundCloud\n"
+        "YT — YouTube\n"
+        "VK — отдельный поиск",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
 
 
-# ================= ВЫБОР ТРЕКА =================
+# ================= ВЫБОР =================
 
 async def track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -172,12 +232,12 @@ async def track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if not track:
         await query.edit_message_text(
-            "Список треков устарел. Отправь запрос ещё раз."
+            "Список устарел. Выполни поиск ещё раз."
         )
         return
 
     await query.edit_message_text(
-        f"⏳ Проверяю доступность и готовлю:\n{track['title']}"
+        f"⏳ Проверяю доступность:\n{track['title']}"
     )
 
     try:
@@ -185,29 +245,27 @@ async def track_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             file_path, info = await asyncio.to_thread(
                 download_track,
                 track["url"],
-                directory
+                directory,
             )
 
             with open(file_path, "rb") as audio:
                 await query.message.reply_audio(
                     audio=audio,
                     title=info.get("title", track["title"])[:64],
-                    performer=info.get("uploader", track["artist"])[:64],
+                    performer=info.get(
+                        "uploader",
+                        track["artist"],
+                    )[:64],
                 )
 
         await query.message.reply_text("✅ Готово!")
 
-    except PermissionError:
-        await query.message.reply_text(
-            "⚠️ Автор не разрешил скачивание этого трека. "
-            "Попробуй другой."
-        )
-
     except Exception:
         logger.exception("Ошибка скачивания")
+
         await query.message.reply_text(
-            "❌ Не удалось получить трек. "
-            "Возможно, он недоступен или произошла сетевая ошибка."
+            "⚠️ Не удалось получить аудио с этого источника.\n"
+            "Попробуй другой результат."
         )
 
 
@@ -223,18 +281,22 @@ def main():
     app = Application.builder().token(TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CallbackQueryHandler(
-        track_button,
-        pattern=r"^track:"
-    ))
-    app.add_handler(MessageHandler(
-        filters.TEXT & ~filters.COMMAND,
-        handle_search
-    ))
+
+    app.add_handler(
+        CallbackQueryHandler(
+            track_button,
+            pattern=r"^track:",
+        )
+    )
+
+    app.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            handle_search,
+        )
+    )
 
     print("Бот запускается...", flush=True)
-    print("PORT:", PORT, flush=True)
-    print("WEBHOOK_URL:", WEBHOOK_URL, flush=True)
 
     app.run_webhook(
         listen="0.0.0.0",
@@ -246,3 +308,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
